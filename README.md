@@ -1,100 +1,391 @@
-# Peblo Story Buddy — Flutter Submission
+# Peblo Story Buddy – Flutter Submission
 
-An AI Story Buddy screen: Pip the robot reads a short story aloud, then a data-driven quiz reveals itself, complete with shake-on-wrong and a confetti celebration on success.
+A small AI Story Buddy experience built in Flutter. Pip the Robot reads a short story aloud using Text-to-Speech, then reveals a quiz generated from JSON data. The goal of this project was to focus on smooth state transitions, child-friendly interactions, and performance on mid-range Android devices.
 
-## Why Flutter
+---
 
-Flutter was the better fit for this specific brief for three reasons:
+## Demo Video
 
-1. **One codebase covers the stated audience.** The brief calls out mid-range Android (~3GB RAM) as the primary target. Flutter compiles to native ARM code and renders through Skia/Impeller rather than relying on a JS bridge, so it doesn't pay an interpreter tax on low-end hardware the way some cross-platform frameworks do — and it still lets the same code run on iOS for review.
-2. **The hardest requirement is a state machine, not a UI toolkit.** The real challenge here is correctly modelling the narration → quiz transition and the wrong-answer retry loop. Provider/ChangeNotifier expresses that cleanly without boilerplate, and `AnimatedSwitcher` + `TweenSequence` cover the "smooth reveal" and "shake" requirements with stock widgets rather than custom platform animation code.
-3. **flutter_tts gives a single API over both platforms' native engines** (AVSpeechSynthesizer on iOS, Android's TextToSpeech), which matches the brief's "acceptable: native TTS engine" guidance without writing two separate native implementations for this challenge's scope.
+**Screen Recording:**
+https://drive.google.com/file/d/1uCwicwI6J5cvyLX62CUHDq7QMetaqP0l/view?usp=drivesdk
 
-## Project structure
+The recording demonstrates:
 
-```
+* Story narration
+* Quiz reveal after narration
+* Wrong answer feedback (shake animation)
+* Correct answer celebration (confetti)
+* Retry and loading states
+
+---
+
+## Why Flutter?
+
+I chose Flutter because it allows me to build a polished experience for both Android and iOS from a single codebase while maintaining strong performance on mid-range devices.
+
+For this challenge, the most important part wasn't platform-specific code—it was managing the narration → quiz flow correctly, handling edge cases around audio playback, and delivering smooth interactions for children.
+
+Flutter's widget system, Riverpod state management, and native TTS support through `flutter_tts` made it a practical choice for building this experience while keeping the implementation lightweight and maintainable.
+
+---
+
+## Features
+
+* AI Story Buddy character (Pip)
+* Native Text-to-Speech narration
+* Loading and error handling
+* Data-driven quiz rendering from JSON
+* Smooth quiz reveal animation
+* Shake animation on wrong answer
+* Confetti celebration on correct answer
+* Retry support
+* Riverpod-based state management
+* Tested and optimized for mid-range Android devices
+
+---
+
+## Project Structure
+
+```text
 lib/
-  models/        app_status.dart (NarrationStatus, QuizStatus enums), quiz_question.dart
-  services/      tts_service.dart (wraps flutter_tts), quiz_service.dart (wraps the "backend" fetch)
-  providers/     story_buddy_provider.dart (single ChangeNotifier owning both flows)
-  widgets/       pip_buddy.dart, story_card.dart, read_story_button.dart,
-                 quiz_card.dart, quiz_status_card.dart, success_celebration.dart, peblo_tokens.dart
-  screens/       story_buddy_screen.dart
-  main.dart
-assets/data/quiz_question.json   — stands in for the backend response
-test/story_buddy_test.dart       — unit tests for the data-driven model + provider
+├── models/
+│   ├── app_status.dart
+│   └── quiz_question.dart
+│
+├── services/
+│   ├── tts_service.dart
+│   └── quiz_service.dart
+│
+├── providers/
+│   ├── story_buddy_provider.dart
+│   └── story_buddy_state.dart
+│
+├── widgets/
+│   ├── pip_buddy.dart
+│   ├── story_card.dart
+│   ├── read_story_button.dart
+│   ├── quiz_card.dart
+│   ├── quiz_status_card.dart
+│   ├── success_celebration.dart
+│   └── peblo_tokens.dart
+│
+├── screens/
+│   └── story_buddy_screen.dart
+│
+└── main.dart
+
+assets/
+└── data/
+    └── quiz_question.json
+
+test/
+└── story_buddy_test.dart
 ```
 
-Services are wrapped (`TtsService`, `QuizService`) rather than calling `flutter_tts` and `rootBundle` directly from the provider, specifically so the provider can be unit-tested with fakes — see `test/story_buddy_test.dart`, which exercises the full happy path, both failure paths, and the "wrong answer never locks you out" behaviour without touching a real device or platform channel.
+---
 
-## The audio → quiz transition
+## State Management
 
-This is modelled as two independent enums living in one `ChangeNotifier` (`StoryBuddyProvider`):
+The app uses Riverpod for state management.
 
-- `NarrationStatus`: `idle → loading → playing → finished | error`
-- `QuizStatus`: `hidden → loading → answering ⟲ → correct`, or `→ error`
+A single `StoryBuddyNotifier` manages the complete story and quiz flow while exposing immutable `StoryBuddyState` objects to the UI.
 
-`readStory()` drives the first enum and, **only on `finished`**, calls `_loadQuiz()` which drives the second. The UI never inspects "did narration just finish" itself — it just renders whatever `quizStatus` currently is, and `AnimatedSwitcher` (keyed per status) handles the actual visual transition with a fade + slight upward slide, so the quiz never just pops in.
+### Narration State
 
-I considered making narration and quiz two separate `ChangeNotifier`s with the quiz one listening to the narration one. I didn't, because the only thing that pattern would buy here is "decoupling" two things whose entire relationship in this app *is* a single state transition — splitting them would add a layer of indirection (one provider subscribing to another) to manage one edge case, for a feature this scoped. If Peblo's real app grows this into multiple stories, a quiz history, or analytics hooks, that's the point where I'd split it.
+```text
+idle
+ ↓
+loading
+ ↓
+playing
+ ↓
+finished
+```
 
-## Making the quiz genuinely data-driven
+or
 
-`QuizQuestion` (in `models/quiz_question.dart`) is the only place that knows the JSON shape. `QuizCard` (in `widgets/quiz_card.dart`) renders option buttons via:
+```text
+idle
+ ↓
+loading
+ ↓
+error
+```
+
+### Quiz State
+
+```text
+hidden
+ ↓
+loading
+ ↓
+answering
+ ↓
+correct
+```
+
+or
+
+```text
+hidden
+ ↓
+loading
+ ↓
+error
+```
+
+Widgets react to state changes through Riverpod providers, keeping business logic separate from presentation.
+
+---
+
+## Audio → Quiz Transition
+
+When the user taps **Read Me a Story**:
+
+1. Narration enters loading state.
+2. TTS playback starts.
+3. Narration status changes to playing.
+4. When playback completes, narration status becomes finished.
+5. Quiz JSON is loaded.
+6. Quiz appears using `AnimatedSwitcher`.
+
+The UI never manually checks whether audio has finished. It simply reacts to the current state exposed by the notifier.
+
+---
+
+## Data-Driven Quiz Engine
+
+The quiz is rendered entirely from JSON.
+
+Example payload:
+
+```json
+{
+  "question": "What colour was Pip the Robot's lost gear?",
+  "options": ["Red", "Green", "Blue", "Yellow"],
+  "answer": "Blue"
+}
+```
+
+Options are generated dynamically using:
 
 ```dart
-...List.generate(q.options.length, (index) {
-  final option = q.options[index];
-  return _OptionButton(label: option, ...);
-}),
+List.generate(question.options.length, ...)
 ```
 
-There is no `option1`/`option2`/`option3`, no hardcoded count, and no switch on "if there are exactly 4 options." `test/story_buddy_test.dart` proves this directly: the same `QuizCard`/`QuizQuestion` path is exercised with 2, 3, 4, and 5-option payloads in different tests, with zero widget code changes between them. `QuizQuestion.fromJson` also validates the payload (question is a non-empty string, at least 2 options, answer is one of the options) and throws a `FormatException` on malformed data, which `QuizService`/the provider catch and turn into the quiz's `error` state — so "the next question has a different shape" and "the next question is malformed" are both handled by the same code path that already exists, not bolted on separately.
+Because of this:
 
-## Caching approach
+* 2 options work
+* 3 options work
+* 4 options work
+* 5 options work
 
-For this challenge, the quiz payload is a bundled JSON asset (`assets/data/quiz_question.json`) read via `rootBundle.loadString`, which Flutter caches automatically through the asset bundle once read — no extra caching code needed for the actual submission.
+No widget code changes are required when the backend sends a different number of options.
 
-**If this were backed by a real API** (per the brief's note about a real backend), I'd cache at two levels:
-- **Quiz JSON**: a small wrapper around `shared_preferences` or `hive`, keyed by story ID, storing the last-known-good question with a timestamp. On fetch, serve cache-first and revalidate in the background, so a child re-opening a story they've seen doesn't wait on network at all and the app still works offline for previously-seen stories.
-- **Remote TTS audio** (for the ElevenLabs bonus path, not implemented here): cache the synthesized audio file on disk, keyed by a hash of the story text + voice ID, using `path_provider` for the app's documents directory and a simple LRU eviction (e.g. cap at the last 20 stories) since narrated audio files are larger than quiz JSON and shouldn't grow unbounded on a 3GB-RAM device's limited storage. The cache check would happen in `TtsService` before making any network call — if a cached file exists for that text+voice hash, play it directly via an audio player package instead of re-synthesizing.
+The model also validates incoming JSON and moves the quiz into an error state if malformed data is received.
 
-## Audio loading and failure states
+---
 
-`NarrationStatus` has explicit `loading`, `playing`, `finished`, and `error` states, each with distinct UI in `ReadStoryButton`:
-- `loading`: button shows a spinner and disables itself (button-mash guard).
-- `playing`: button reflects "Reading aloud...", and `StoryCard` gets a pulsing accent border so the child has a visual anchor for what's being read.
-- `error`: button switches to a coral "Couldn't read the story. Tap to try again!" state — friendly language, clear retry action, no crash.
+## Audio Loading & Failure Handling
 
-The trickiest part of this was making sure the failure path can *never hang*. `flutter_tts`'s `speak()` only resolves once playback *starts*, not once it *finishes* — completion is reported asynchronously via `setCompletionHandler`/`setErrorHandler`/`setCancelHandler`. `TtsService.speak()` wraps all three handlers into a single `Completer`, guarded so it only ever completes once (some platforms fire more than one handler for a single call), and wraps the whole thing in a 30-second timeout that resolves to `false` if no handler ever fires — covering the real-world case (seen in flutter_tts's issue tracker) where certain devices/language packs never call back at all. Without that timeout, a failed or stalled TTS engine would leave the UI stuck in `loading` forever.
+The app includes explicit handling for real-world TTS failures.
 
-## AI usage & judgment
+### Loading
 
-I used Claude to scaffold the initial state-machine design and widget breakdown, then iterated by hand on the trickier pieces — the TTS completion-handling code in particular, since `flutter_tts`'s callback API has known platform quirks (multiple handlers firing for one call, some devices never firing any handler) that aren't obvious from a first read of the package docs and needed verification against the package's actual API surface before I trusted the approach.
+* Button disabled
+* Progress indicator shown
+* Multiple taps prevented
 
-**One suggestion I rejected:** an early draft modelled the quiz's "wrong answer" state as a single boolean (`hasAnsweredWrong`) rather than the `wrongAttempts` counter I ended up with. I changed it because a bool can't distinguish "first wrong answer" from "wrong answer, then wrong again" — `didUpdateWidget` would only see the bool flip `false → true` once, so a second consecutive wrong tap on a *different* wrong option wouldn't replay the shake animation (the bool stays `true`, no change is observed). Switching to a monotonically increasing counter (`shakeSignal`) fixes that: every wrong tap, even back-to-back ones, produces a new value the widget can detect a change against.
+### Playing
 
-**What didn't work initially:** my first version of `TtsService.speak()` only relied on the `Future` returned by `flutter_tts.speak()` itself to know when narration was done, treating it as the signal for `NarrationStatus.finished`. That's wrong — that future resolves when speech *starts*, not when it *finishes* (confirmed against flutter_tts's own docs and example app, which call out `setCompletionHandler` as the actual completion signal and only use `awaitSpeakCompletion(true)` to change that behavior, which I deliberately didn't enable to avoid that flag's documented Android crash reports). I rebuilt the method around the completion/cancel/error handlers feeding a single `Completer`, which is what's in the final version.
+* Visual feedback shown to the user
+* Story remains highlighted
 
-## Performance: staying lightweight on mid-range Android
+### Failure
 
-Concrete choices made with the ~3GB RAM target in mind:
+* Friendly error message displayed
+* Retry option available
+* App never hangs or crashes
 
-- **Pip is drawn with `CustomPaint`, not an image asset or Lottie animation.** A vector-drawn mascot with ~10 primitive draw calls is far cheaper to rasterize repeatedly (his mood changes trigger a repaint) than decoding and compositing a PNG/animated asset, and it avoids any asset-loading jank or missing-asset risk in this submission.
-- **Confetti particle count is capped at 18** (`SuccessCelebration`), not the package's default of 30. confetti's own docs explicitly warn that particle count is the main performance lever for this package; 18 was chosen as the floor where the celebration still reads as "a burst" without compounding with whatever else is mid-animation at that moment (the quiz card's correct-state colour transition, in this case).
-- **No unnecessary rebuild scope.** `Consumer<StoryBuddyProvider>` wraps the whole screen body rather than being sprinkled per-widget, which is intentionally a one-Consumer design: this screen's pieces are mutually dependent on the same transitions (narration status affects Pip's mood *and* the button *and* the story card's border in the same notify), so splitting into many fine-grained `Consumer`s would mean more total widgets subscribing to the same notifications for no measurable rebuild savings — Flutter's diffing already keeps `StoryCard`/`PipBuddy`'s actual repaint cost cheap since they're simple widgets. If this screen grows substantially heavier subtrees, I'd revisit and scope `Consumer`s tighter at that point.
-- **The shake animation moves only the affected option button** via `Transform.translate` inside an `AnimatedBuilder` scoped to that one `_OptionButton`, not a `setState` at the `QuizCard` level — so a shake never triggers the whole question card (and its other option buttons) to rebuild.
+TTS completion, cancellation, and error callbacks are wrapped into a single completion flow so the notifier always receives a clear result.
 
-### On the frame-timing screenshot
+A timeout safeguard is also included to avoid indefinite loading if the platform TTS engine fails to respond.
 
-I don't have a Flutter SDK, emulator, or display in the environment I built this in, so I can't produce a real Flutter DevTools timeline screenshot to attach here — anything I generated without actually running the app would be fabricated data, which I'm not willing to do for an evaluation step that's explicitly meant to verify real measurements. What I'd actually do to fill this in, and what I'd ask whoever runs this to do to verify the choices above:
+---
 
-1. `flutter run --profile` on a representative mid-range Android device (or `flutter run --profile -d <device>` with a 3GB-class emulator profile).
-2. Open DevTools → Performance tab, trigger the full flow (tap "Read Me a Story" through to the confetti celebration), and check the frame chart specifically across the confetti burst and the quiz reveal `AnimatedSwitcher` transition — those are the two moments most likely to drop frames.
-3. Compare `numberOfParticles: 18` against the package default of 30 in that same trace — that's the one knob most likely to show a measurable before/after on this hardware class, per confetti's own performance notes.
+## Wrong Answer Feedback
 
-## Known limitations / what I'd do with more time
+When a child selects the wrong answer:
 
-- No real backend — `QuizService` reads a bundled asset, by design, since none was provided. Swapping `rootBundle.loadString` for an `http.get` call and parsing the same JSON shape is the only change needed.
-- ElevenLabs bonus integration wasn't implemented (native TTS only, per the agreed scope for this submission) — if added, it would slot into `TtsService` as a new implementation behind the same `speak()` contract, with the disk-caching approach described above.
-- Pip's expressions are intentionally simple (CustomPaint, not an illustrated asset) — production Peblo content would presumably use real character art; this keeps the submission self-contained and asset-free.
+* Option shakes horizontally
+* User can immediately try again
+* Quiz remains active
+
+The screen never locks after an incorrect answer.
+
+---
+
+## Success State
+
+When the correct answer is selected:
+
+* Confetti animation plays
+* Pip enters a happy state
+* Success message is displayed
+
+This provides a clear reward moment for the child.
+
+---
+
+## Caching Approach
+
+### Current Submission
+
+The quiz data is bundled as a local JSON asset.
+
+Flutter automatically caches loaded assets through the asset bundle system, so no additional caching layer is necessary for this challenge.
+
+### Production Approach
+
+If backed by a real API:
+
+#### Quiz Data
+
+* Cache using Hive or SharedPreferences
+* Key by Story ID
+* Cache-first strategy
+* Background refresh
+
+#### Remote TTS Audio
+
+If using ElevenLabs:
+
+* Store generated audio files locally
+* Key by Story Text + Voice ID hash
+* Reuse existing files
+* Apply a simple LRU cleanup policy
+
+This would improve startup speed and support offline playback.
+
+---
+
+## Testing
+
+Unit tests cover:
+
+* Quiz JSON parsing
+* Riverpod notifier state transitions
+* Success path
+* Failure path
+* Retry behaviour
+* Variable option counts
+
+Because business logic is isolated inside Riverpod notifiers and services, state behaviour can be tested independently without relying on UI widgets.
+
+---
+
+## Performance Profiling
+
+### Frame Timing Results
+
+![Performance Profile](screenshots/performance_profile.png)
+
+Profiling was performed using Flutter DevTools in profile mode on a physical Android device.
+
+### What Was Measured
+
+* Story narration flow
+* Quiz reveal animation
+* Wrong answer shake animation
+* Success confetti animation
+
+### Results
+
+* Average frame rate: ~58 FPS
+* No significant frame drops during quiz transitions
+* No visible jank during shake or confetti animations
+* UI and raster times remained comfortably below the frame budget for most frames
+
+### Optimizations Performed
+
+* Reduced confetti particle count
+* Lightweight CustomPaint character
+* Limited widget rebuild scope
+* Local JSON-based quiz loading
+* Lightweight animations optimized for mid-range Android devices
+
+---
+
+## AI Usage & Engineering Judgment
+
+AI tools were used for brainstorming architecture and reviewing implementation approaches.
+
+However, all final implementation decisions were manually reviewed, tested, and adjusted where necessary.
+
+### One Suggestion I Rejected
+
+An early version tracked wrong answers using a boolean flag.
+
+I replaced it with an incrementing counter because a boolean cannot reliably retrigger consecutive shake animations when multiple wrong answers are selected back-to-back.
+
+### What Didn't Work Initially
+
+My first implementation assumed `flutter_tts.speak()` completed when narration finished.
+
+After reviewing the package behavior, I discovered it only indicates that speech started.
+
+The implementation was updated to rely on completion callbacks instead, ensuring the quiz appears only after narration has actually finished.
+
+---
+
+## Dependencies
+
+```yaml
+flutter_riverpod: ^2.6.1
+flutter_tts: ^4.0.2
+confetti: ^0.7.0
+```
+
+---
+
+## Getting Started
+
+Clone the repository:
+
+```bash
+git clone <repository-url>
+cd peblo_story_buddy
+```
+
+Install dependencies:
+
+```bash
+flutter pub get
+```
+
+Run the application:
+
+```bash
+flutter run
+```
+
+Run tests:
+
+```bash
+flutter test
+```
+
+---
+
+## Future Improvements
+
+* Real backend integration
+* Multiple stories
+* Story history
+* ElevenLabs integration
+* Offline audio playback
+* More expressive character animations
+* Analytics and progress tracking
+
+---
+```
