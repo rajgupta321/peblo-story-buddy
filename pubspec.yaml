@@ -1,0 +1,40 @@
+name: peblo_story_buddy
+description: "Peblo AI Story Buddy & Quiz Component — Flutter Developer Intern Challenge"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management — chosen for clarity and low ceremony, appropriate
+  # for a focused feature like this (see README for rationale).
+  flutter_riverpod: ^2.6.1
+
+  # Native TTS engine wrapper (AVSpeechSynthesizer on iOS, TextToSpeech on Android).
+  flutter_tts: ^4.0.2
+
+  # Haptic feedback on wrong-answer shake is provided by
+  # flutter/services' HapticFeedback (no extra plugin needed —
+  # used directly in widgets/quiz_card.dart).
+
+  # Lightweight, dependency-free confetti for the success celebration.
+  # Chosen over heavier particle packages to keep the app lean on
+  # mid-range Android devices (no extra native channels, pure Dart/Canvas).
+  confetti: ^0.7.0
+
+  cupertino_icons: ^1.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/data/quiz_question.json
